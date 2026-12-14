@@ -312,6 +312,71 @@ class Uia:
                    and any(k in w.class_name(c).lower() for k in NATIVE_CLASSES))
 
     # -- act ----------------------------------------------------------------------------
+    def scroll_key(self, window, element: str, direction: str, amount: int, mode: str) -> dict:
+        """One background arrow on a focused Chromium scroll container. Never change focus or retry."""
+        if direction not in ('up', 'down') or amount != 1 or mode not in ('auto', 'background'):
+            raise ValueError('focused_element requires background mode, amount=1 and direction up or down')
+        el, hwnd = self._element(element)
+        if (self.desk.resolve(window) != hwnd or not w.class_name(hwnd).startswith('Chrome_WidgetWin')
+                or not w.user32.IsWindowVisible(hwnd) or w.user32.IsIconic(hwnd) or w.cloak_state(hwnd) != 0):
+            raise UiaError('focused_element needs its own visible, non-minimized Chromium window')
+
+        def read(mod, auto):
+            if (el.CurrentFrameworkId != 'Chrome' or el.CurrentIsOffscreen or not el.CurrentIsEnabled
+                    or el.CurrentControlType not in (ROLES['group'], ROLES['document'])
+                    or el.CurrentAriaRole not in ('region', 'group', 'document')
+                    or not el.CurrentHasKeyboardFocus):
+                raise UiaError('the scroll container itself must have keyboard focus')
+            obj = el.GetCurrentPattern(10004)  # UIA_ScrollPatternId
+            if not obj:
+                raise UiaError('focused_element does not expose a scroll position')
+            pat = obj.QueryInterface(mod.IUIAutomationScrollPattern)
+            pos, view = pat.CurrentVerticalScrollPercent, pat.CurrentVerticalViewSize
+            if not (0 <= pos <= 100 and 0 < view < 100):
+                raise UiaError('no usable vertical scroll range')
+            r = el.CurrentBoundingRectangle
+            if r.right <= r.left or r.bottom <= r.top or not el.CurrentHasKeyboardFocus:
+                raise UiaError('scroll target lost its bounds or focus')
+            return pos, view, (r.left, r.top, r.right, r.bottom)
+
+        # Only queries run on the UIA worker. A timed-out query must never deliver a late key.
+        sign = 1 if direction == 'down' else -1
+        before, view, box = self._call(read)
+        time.sleep(0.1)
+        if self._call(read) != (before, view, box):
+            raise UiaError('focused_element is still moving; no key posted')
+        if (sign > 0 and before >= 100) or (sign < 0 and before <= 0):
+            raise UiaError('focused_element is at its boundary; no key posted')
+        checked = time.monotonic()
+        with self.desk.lock:
+            if time.monotonic() - checked > 0.1:
+                raise UiaError('focus check expired while waiting for the desktop; no key posted')
+            target = w.focused_control(hwnd, strict=True)
+            if not target or w.class_name(target) not in ('Chrome_WidgetWin_1', 'Chrome_RenderWidgetHostHWND'):
+                raise UiaError('keyboard focus does not belong to the browser content; no key posted')
+            out = self.desk.key(direction, window=hwnd, mode='background', control=target)
+        out.update(key=direction, focused_element=element, before=before, verified=False)
+        previous = before
+        # Smooth scrolling can pause between updates. Wait for the last few samples to agree.
+        steady = 0
+        for i in range(12):
+            time.sleep(0.1)
+            try:
+                pos, size, rect = self._call(read, timeout=1.0)
+            except Exception:  # the key has already been posted
+                break
+            out['after'] = pos
+            if (rect != box or size != view or w.focused_control(hwnd, strict=True) != target
+                    or (pos - previous) * sign < 0):
+                break
+            steady = steady + 1 if pos == previous and pos != before else 0
+            if i >= 3 and steady >= 2:
+                out['verified'] = True
+                return out
+            previous = pos
+        # Raise so batch(stop_on_error=True) cannot continue on an unconfirmed scroll.
+        raise UiaError('key posted but scroll movement unconfirmed; inspect the pane before any further input')
+
     def act(self, element: str, action: str, value: str | float | None = None,
             allow_focus_change: bool = False) -> dict:
         """Operate an element without taking the foreground from the user.

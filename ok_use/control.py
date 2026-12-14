@@ -450,33 +450,64 @@ class Desktop:
                 out['warning'] = f'the cursor ended at {list(end)}, not at the target'
             return out
 
-    def scroll(self, x=None, y=None, direction='down', amount=3, window=None, mode='auto') -> dict:
+    def _wheel_point(self, hwnd, region):
+        """Choose an exposed point inside the caller's [x, y, width, height], in screenshot pixels."""
+        if len(region) != 4 or not all(math.isfinite(v) for v in region):
+            raise ValueError('region must be [x, y, width, height]')
+        x, y, width, height = region
+        cl, ct, cw, ch = rect = w.client_rect(hwnd)
+        frame = self._frame(hwnd)
+        if (not w.user32.IsWindowVisible(hwnd) or w.user32.IsIconic(hwnd)
+                or w.cloak_state(hwnd) != 0 or w.window_dpi_factor(hwnd) != 1
+                or (frame.width and (cw, ch) != (frame.width, frame.height))):
+            raise ValueError('region needs a visible, DPI-aware window with unchanged client size')
+        if not (0 <= x < x + width <= round(cw * frame.scale)
+                and 0 <= y < y + height <= round(ch * frame.scale)):
+            raise ValueError('region must fit inside the window frame')
+        # Centre first. Never guess across a pane boundary or move the mouse.
+        offsets = (0.5, 0.25, 0.75, 0.1, 0.9, 0.03, 0.97)
+        for ux, uy in sorted(((i, j) for i in offsets for j in offsets),
+                             key=lambda p: (p[0] - .5)**2 + (p[1] - .5)**2):
+            px, py = math.floor(x + width * ux), math.floor(y + height * uy)
+            if x <= px < x + width and y <= py < y + height:
+                cx, cy = frame.to_real(px, py)
+                if (0 <= cx < cw and 0 <= cy < ch and w.wheel_hits(hwnd, cl + cx, ct + cy)):
+                    return px, py, rect
+        raise ValueError('no exposed wheel point found in region; nothing posted')
+
+    def scroll(self, x=None, y=None, direction='down', amount=3, window=None, mode='auto', region=None) -> dict:
         if direction not in ('up', 'down', 'left', 'right'):
             raise ValueError('direction must be up, down, left or right')
         hwnd = self.resolve(window)
         mode = self._mode(hwnd, mode)
+        if region is not None and (mode != 'background' or x is not None or y is not None or amount != 1):
+            raise ValueError('region requires background mode, amount=1 and no x/y')
         delta = 120 * int(amount) * (1 if direction in ('up', 'right') else -1)
         vertical = direction in ('up', 'down')
         with self.lock:
             if mode == 'background':
+                if region is not None:
+                    x, y, rect = self._wheel_point(hwnd, region)
                 if x is None or y is None:
                     raise ValueError('background scroll needs x and y')
                 cx, cy = self._client_point(hwnd, x, y)
                 target, _tx, _ty = self._child_at(hwnd, cx, cy)
                 cl, ct, _cw, _ch = w.client_rect(hwnd)
                 f = w.window_dpi_factor(hwnd)
+                if region is not None and (rect != (cl, ct, _cw, _ch) or f != 1
+                                           or not w.wheel_hits(hwnd, cl + cx, ct + cy)):
+                    raise ValueError('window or hit target changed; nothing posted')
                 lp = w.make_lparam(round(cl * f) + cx, round(ct * f) + cy)  # wheel messages carry screen coordinates
                 for _ in range(int(amount)):
                     step = 120 if delta > 0 else -120
                     _post(target, w.WM_MOUSEWHEEL if vertical else w.WM_MOUSEHWHEEL, (step & 0xFFFF) << 16, lp)
                 out = {'mode': mode, 'control': target}
+                if region is not None:
+                    out['point'] = [x, y]
                 if w.class_name(hwnd).startswith('Chrome_WidgetWin'):
-                    # Chromium ignores posted wheel messages: the call "succeeds" and nothing moves (issue #5)
-                    out['note'] = ('Chromium-based windows (browsers, Electron apps) usually ignore background wheel '
-                                   'messages, so the page may not have scrolled. Check with a screenshot or '
-                                   'element_text; to scroll in the background use key(keys="pagedown" | "pageup" | '
-                                   '"down" | "up", mode="background"), which scrolls the focused page or pane; or '
-                                   'use mode="foreground".')
+                    out['note'] = ('Wheel posted. Chromium can ignore a covered point. Check the intended pane '
+                                   'before more input. Use region with amount=1 to sample exposed points, or '
+                                   'focused_element for a focused pane. Plain pagedown follows focus.')
                 return out
             self._prepare_foreground(hwnd)
             if x is not None and y is not None:

@@ -281,6 +281,27 @@ and keyboard are untouched. It works for classic Win32, WinForms, WPF and many o
 some Chromium/Electron content read raw input and ignore posted messages; use `mode="foreground"` for
 those. Modifier chords (ctrl+s) are reliable only in foreground mode. Minimized windows cannot be captured.
 
+**Scrolling in the background.** Chromium can ignore a wheel event if another window covers the
+requested point. With `window`, `mode="background"` and `amount=1`, choose one of these options
+in place of `x, y`:
+
+- `ok.scroll(window=h, mode="background", amount=1, region=[20, 150, 360, 500])` samples points
+  inside one pane, starting at the centre. Use `[x, y, width, height]` from the latest window
+  screenshot. The tool checks which window owns the screen point and returns the chosen `point`.
+  It stops before posting if no sample hits the target. Use a DPI-aware window and keep the
+  rectangle clear of nested scrollers. Hit testing is a snapshot. Check the resulting movement.
+- `ok.scroll(window=h, mode="background", amount=1, direction="down", focused_element="e12")`
+  posts one Down arrow to an **already focused** Chromium document or scrollable group.
+  Use the id from `find_elements`. The element itself must have focus and expose its vertical
+  scroll position. This also works for `direction="up"`. The result reports `key`, `before`
+  and `after` (percentages), and `verified` for stable movement in that direction. At a boundary
+  or with the wrong focus it refuses the key. A “key posted” error means the page may have
+  reacted. Inspect it before further input.
+
+Neither path clicks or changes focus to prepare the pane. For a list that loads as you scroll,
+read it before and after each step. Match a unique overlap between successive views and check
+the expected end or count. Position alone cannot establish that every row was read.
+
 **Admin level.** Windows blocks input from a normal process into an elevated one (UIPI). `list_windows`
 marks those windows `controllable: false`. With `ok-use setup --admin full`, the stdio bridge runs every
 tool in the elevated server, so the agent can drive elevated apps, and `run_command`, `launch` and

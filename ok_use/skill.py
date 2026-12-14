@@ -68,6 +68,11 @@ it misses later elements.
   with `allow_focus_change=True`, `action="focus"`, or foreground keyboard input. When the user requests
   background operation, keep that constraint: try another background method or report the unsupported step.
   Only use `allow_focus_change=True` when foreground operation is acceptable to the user.
+- **Background scroll:** for one wheel notch, `ok.scroll(window=h, mode="background", amount=1,
+  region=[x, y, width, height])` samples exposed points inside that pane. Verify movement. For an
+  already focused Chromium scroll container with a readable position, use `focused_element="e12"`
+  instead of `region` for one checked Down or Up arrow. Omit x/y in both cases. Stop on an error
+  after input. Avoid blind retries, clicks and focus changes.
 - **Checking a result:** read it as text (`find_elements` values, `element_text` of the field or window)
   rather than a screenshot.
 

@@ -276,10 +276,19 @@ def build_server(desktop=None):
 
     @tool()
     def scroll(x: float | None = None, y: float | None = None, direction: str = 'down', amount: int = 3,
-               window: Window = None, mode: str = 'auto') -> dict:
+               window: Window = None, mode: str = 'auto', region: list[float] | None = None,
+               focused_element: str | None = None) -> dict:
         """Scroll the wheel at (x, y): direction up | down | left | right, amount in notches (one wheel
-        event per notch)."""
-        return desk.scroll(x, y, direction, amount, window, mode)
+        event per notch). With window and amount=1, two background options replace x/y:
+        region=[x,y,width,height] in screenshot pixels samples exposed points inside a single pane.
+        Check movement separately. For a covered Chromium document or pane that already has focus,
+        focused_element (id from find_elements) sends one up/down arrow and checks the scroll position.
+        Neither option requests focus, clicks, or automatically tries the other method."""
+        if focused_element is not None:
+            if region is not None or x is not None or y is not None:
+                raise ValueError('focused_element cannot be combined with region or x/y')
+            return uia.scroll_key(window, focused_element, direction, amount, mode)
+        return desk.scroll(x, y, direction, amount, window, mode, region)
 
     # -- keyboard ----------------------------------------------------------------------
     @tool()

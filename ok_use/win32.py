@@ -59,6 +59,7 @@ _sig(user32.BringWindowToTop, BOOL, HWND)
 _sig(user32.ShowWindow, BOOL, HWND, ctypes.c_int)
 _sig(user32.SetWindowPos, BOOL, HWND, HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, UINT)
 _sig(user32.GetAncestor, HWND, HWND, UINT)
+_sig(user32.WindowFromPoint, HWND, POINT)
 _sig(user32.GetWindow, HWND, HWND, UINT)
 _sig(user32.GetWindowLongPtrW, ctypes.c_ssize_t, HWND, ctypes.c_int)
 _sig(user32.PostMessageW, BOOL, HWND, UINT, WPARAM, LPARAM)
@@ -580,6 +581,14 @@ def control_text(hwnd, limit: int = 2000) -> str:
     return buf.value
 
 
+def wheel_hits(hwnd, x: int, y: int) -> bool:
+    """Best-effort root hit test at the signed screen coordinates carried by a wheel message."""
+    if not (-32768 <= x <= 32767 and -32768 <= y <= 32767):
+        return False
+    hit = user32.WindowFromPoint(POINT(x, y))
+    return bool(hit and user32.GetAncestor(hit, GA_ROOT) == hwnd)
+
+
 def deepest_child(hwnd, cx: int, cy: int) -> tuple[int, int, int]:
     """The innermost visible, enabled child under client point (cx, cy) of hwnd, and the point in
     that child's client coordinates."""
@@ -603,14 +612,14 @@ class GUITHREADINFO(ctypes.Structure):
 _sig(user32.GetGUIThreadInfo, BOOL, DWORD, ctypes.POINTER(GUITHREADINFO))
 
 
-def focused_control(hwnd) -> int:
-    """The control holding keyboard focus in hwnd's GUI thread (hwnd itself when unknown)."""
+def focused_control(hwnd, *, strict=False) -> int:
+    """The control holding keyboard focus in hwnd's GUI thread (0 if unknown in strict mode, otherwise hwnd)."""
     gti = GUITHREADINFO(cbSize=ctypes.sizeof(GUITHREADINFO))
     if user32.GetGUIThreadInfo(window_pid(hwnd)[1], ctypes.byref(gti)) and gti.hwndFocus:
         root = user32.GetAncestor(gti.hwndFocus, GA_ROOT)
         if root == (user32.GetAncestor(hwnd, GA_ROOT) or hwnd):
             return gti.hwndFocus
-    return hwnd
+    return 0 if strict else hwnd
 
 
 # -- capture -------------------------------------------------------------------------
